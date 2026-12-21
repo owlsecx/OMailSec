@@ -1,91 +1,93 @@
-# 🦉 OMailSec
+<h1 align="center">🦉 OMailSec</h1>
+
+<p align="center"><b>Email Authentication & Transport Security Auditor</b><br/>
+SPF · DKIM · DMARC · MTA-STS · TLS-RPT · DANE/TLSA · BIMI · MX · spoofability · CWE · SARIF</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0c10?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Category-OReconnaissance-blue?style=flat-square"/>
-  <img src="https://img.shields.io/badge/License-Source_by_2027-red?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Part%20of-OwlSec%20Toolkit-7b5ea7?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Version-1.0-cyan?style=flat-square"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-ORecon-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Python-3.8%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
-> **OMailSec** — Email-Domain Authentication Auditor
+<p align="center"><a href="https://owlsec.org"><b>owlsec.org</b></a></p>
 
 ---
 
-> ⚠️ **AUTHORISED USE ONLY** — Use only on systems you own or have explicit written permission to test. Unauthorised use is illegal.
-
----
+> ⚠️ **AUTHORISED USE ONLY.** Audit email domains you own or are permitted to
+> assess. OMailSec performs read-only DNS lookups and HTTPS policy fetches only;
+> it sends no email and changes nothing.
 
 ## 📌 Overview
 
-OMailSec audits email-domain authentication posture across SPF, DKIM, DMARC, MTA-STS, TLS-RPT, DANE/TLSA, and BIMI. It works offline from published or pasted records, or with optional read-only dig/nslookup lookups, and produces a spoofability verdict, grade, remediation, and multi-format reports including SARIF.
+> 🔓 Fully open source (GNU GPL-3.0) · pure Python standard library · no runtime dependencies.
 
----
+OMailSec audits a domain's **email-security posture** from its DNS and policy
+records. It parses and evaluates **SPF** (recursive `include` expansion with
+lookup counting), **DKIM** (selector discovery, tag parsing, RSA key decode from
+DER/PKCS#1), **DMARC** (policy, report URIs, alignment), **MTA-STS**, **TLS-RPT**,
+**DANE/TLSA** and **BIMI**, plus **MX** and an overall **spoofability verdict**.
+It runs **live** via `dig` / `nslookup` (and HTTPS for MTA-STS policy) or fully
+**offline** from pasted records or JSON. Findings carry severity and references
+with a **score** and **grade**, OMailSec suggests the **records** to publish, and
+reports export to TXT, Markdown, JSON, CSV and SARIF.
+
+## 💭 Why I built this
+
+SPF, DKIM, DMARC, MTA-STS, DANE and BIMI are each a small spec, but together they
+decide whether anyone can spoof your domain — and the gaps are subtle: an SPF
+record over ten lookups, `p=none` left forever, a DKIM key that's actually 512
+bits, a DMARC `rua` nobody reads. I wanted one offline-capable tool that reads
+all of them the way a receiver does, counts the SPF lookups, decodes the DKIM key
+to check its real size, renders a single spoofability verdict with the exact
+records to fix it, and emits SARIF for CI — on the standard library alone.
 
 ## ✨ Features
 
-- Offline-first audit of published records (zone file, dig output, key:value, or JSON) plus optional dig/nslookup
-- Analysers for SPF (lookup budget), DKIM (DER key size), DMARC, MTA-STS, TLS-RPT, DANE/TLSA, and BIMI
-- Spoofability verdict and A+…F grade with recommended hardened records (`--records`)
-- Live domain mode (`--domain`) or fully offline `--parse` / per-record flags
-- Min-severity, fail-on, and min-grade CI gates
-- Export TXT / MD / JSON / CSV / SARIF; `--demo` self-test and rule catalogue
+- **SPF** — parse, recursive `include` expansion, 10-lookup limit, `all` qualifier, flatten hint
+- **DKIM** — selector discovery, tag parsing, RSA key decode (DER/PKCS#1) + real key size
+- **DMARC** — policy, `pct`, alignment (`aspf`/`adkim`), report URIs, org-domain handling
+- **Transport** — MTA-STS, TLS-RPT, DANE/TLSA parsing and matching
+- **BIMI** + **MX**, and an overall **spoofability verdict**
+- **Live or offline** — `dig`/`nslookup` + HTTPS, or pasted records / JSON
+- **Score & grade**, recommended records, `--demo` self-test
+- Export: **TXT · Markdown · JSON · CSV · SARIF**
+- Interactive menu TUI and a full non-interactive CLI
 
----
+## 📥 Install
 
-## ⚙️ Requirements
-
-- **Linux**
-- **No Python installation needed** — runs as a standalone executable
-
----
+```bash
+git clone https://github.com/owlsecx/OMailSec.git
+cd OMailSec
+pip install .          # installs the `OMailSec` command
+# or: python3 -m omailsec
+```
 
 ## 🚀 Usage
 
 ```bash
-./OMailSec -d example.com
-./OMailSec --offline --spf "v=spf1 -all" --dmarc "v=DMARC1; p=reject" --json -o mailsec.json
-./OMailSec --demo --grade
-./OMailSec --help
+OMailSec                                              # interactive menu
+OMailSec -d example.com                                # live audit
+OMailSec -d example.com --offline                      # DNS-free (needs records)
+OMailSec -d example.com --spf "v=spf1 ..." --dmarc "v=DMARC1; p=reject; ..."
+OMailSec --parse records.txt --json
+OMailSec -d example.com --format sarif -o mail.sarif
+OMailSec --list-rules | --demo
 ```
 
----
+## 🗂️ Project layout
+
+A Python package (`omailsec/`): `colours`, `constants`, `ui_primitives`,
+`config_store`, `finding_model`, `rule_registry`, `finding`, `bundle`, `dns`,
+`resolver`, the analyzers (`spf`, `dkim`, `dmarc`, `mtasts`, `dane`, `bimi`,
+`mx`, `verdict`), `scoring`, `audit`, `demo`, `records`, `rendering`,
+`exports`, `interactive`, `menu`, `cli` and `entry_point`.
 
 ## 📦 Part of OwlSec Toolkit
 
-This tool is part of the **OwlSec** suite — a collection of 275+ security and privacy tools.
-
-🔗 [owlsec.org](https://owlsec.org)
-
----
+275+ original security and privacy tools — [owlsec.org](https://owlsec.org).
 
 ## ©️ License
 
-© 2026 Owlsec LLC. All rights reserved — source will be published by 1 January 2027.
-
-*Tools are distributed as pre-built executables until their source is published, by 1 January 2027 at the latest.*
-
----
-
-## 🔍 Verification & Transparency
-
-This tool is a pre-built executable until its source is published. These files let you see exactly what is inside it,
-without the source:
-
-- [`SBOM.cdx.json`](SBOM.cdx.json) — CycloneDX inventory: SHA-256 of this
-  binary, bundled CPython version, and every bundled library with its exact
-  version and license. Feed it to Grype, Trivy or Dependency-Track to audit
-  our dependencies for CVEs yourself.
-- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — the full license text
-  of every third-party component, extracted from this binary.
-
-**No telemetry, no analytics, no licence check-in.** This tool does not phone
-home. Verify that claim yourself:
-
-```bash
-sudo strace -f -e trace=network ./OMailSec --help   # watch every network call
-firejail --net=none ./OMailSec --help               # deny the network entirely
-```
-
-Release signing, GPL compliance and vulnerability reporting:
-[**TRUST.md**](https://github.com/owlsecx/owl-os/blob/main/TRUST.md)
+© 2026 Khaled.s.Haddad / Owlsec LLC — [GNU GPL-3.0](LICENSE).

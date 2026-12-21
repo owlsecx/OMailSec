@@ -1,0 +1,13 @@
+#!/usr/bin/env xdg-open
+
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=OMailSec
+Comment=Email-domain authentication auditor (SPF / DKIM / DMARC / MTA-STS / TLS-RPT / DANE / BIMI)
+Exec=OMailSec
+Icon=/usr/share/icons/Owl.png
+Terminal=true
+Categories=ORecon;
+Keywords=OMailSec;owlsec;security;email;spf;dkim;dmarc;mta-sts;dane;bimi;spoofing;
+StartupNotify=true
