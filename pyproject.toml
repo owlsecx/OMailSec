@@ -8,7 +8,7 @@ version = "1.0"
 description = "Email authentication & transport-security auditor — audits SPF (parse + recursive include expansion with lookup counting), DKIM (selector discovery, tag parsing, RSA key decode from DER/PKCS#1), DMARC, MTA-STS, TLS-RPT, DANE/TLSA and BIMI, plus MX and a spoofability verdict, live (dig/nslookup) or offline from pasted records/JSON, with severity + references, a score/grade, recommended records and TXT/MD/JSON/CSV/SARIF export"
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "GPL-3.0" }
+license = { text = "GPL-3.0-only" }
 authors = [{ name = "khaled.s.haddad" }]
 keywords = ["spf", "dkim", "dmarc", "mta-sts", "tls-rpt", "dane", "bimi", "email", "dns", "spoofing", "audit", "sarif", "owlsec"]
 classifiers = [
