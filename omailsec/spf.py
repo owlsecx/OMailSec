@@ -125,7 +125,7 @@ def spf_expand(name: str, record: str, resolver: Resolver, depth: int = 0,
     """Recursively expand include/redirect and count DNS lookups (RFC 7208 §4.6.4)."""
     if state is None:
         state = {"lookups": 0, "void": 0, "estimated": 0, "unresolved": [], "loops": [],
-                 "tree": [], "plus_all": [], "max_depth": 0, "ip4": 0, "ip6": 0,
+                 "tree": [], "plus_all": [], "broken": [], "max_depth": 0, "ip4": 0, "ip6": 0,
                  "includes": [], "shared": []}
     chain = (chain or []) + [name]
     state["max_depth"] = max(state["max_depth"], depth)
@@ -143,6 +143,8 @@ def spf_expand(name: str, record: str, resolver: Resolver, depth: int = 0,
         if t["kind"] != "mechanism" and not (t["kind"] == "modifier" and t["mech"] == "redirect"):
             continue
         mech = t["mech"]
+        if mech == "all":
+            break                   # nothing behind 'all' is ever evaluated
         if mech in ("ip4", "ip6"):
             state[mech] += 1
             continue
@@ -173,11 +175,29 @@ def spf_expand(name: str, record: str, resolver: Resolver, depth: int = 0,
                 continue
             spfs = [r for r in recs if r.lower().startswith("v=spf1")]
             if not spfs:
-                state["void"] += 1
-                state["tree"].append(indent + "  " + tgt + "  →  (no SPF record — void lookup)")
+                state["void"] += not recs
+                state["broken"].append(mech + ":" + tgt + " has no SPF record")
+                state["tree"].append(indent + "  " + tgt + "  →  (no SPF record — permerror)")
                 continue
+            if len(spfs) > 1:
+                state["broken"].append(mech + ":" + tgt + " has " + str(len(spfs)) + " SPF records")
             spf_expand(tgt, spfs[0], resolver, depth + 1, chain, state)
     return state
+
+def redirect_policy(record: str, resolver: Resolver) -> str:
+    """Qualifier of the 'all' that applies after following redirect=, "" if unknown."""
+    for _ in range(10):
+        p = parse_spf(record)
+        allt = spf_all_term(p)
+        if allt:
+            return allt["qualifier"]
+        target = spf_modifier(p, "redirect")
+        recs = resolver.txt(normalize_domain(target))[0] if target and "%" not in target else None
+        spfs = [x for x in recs or [] if x.lower().startswith("v=spf1")]
+        if len(spfs) != 1:
+            return ""
+        record = spfs[0]
+    return ""
 
 def analyze_spf(b: Dict[str, Any], resolver: Optional[Resolver] = None
                 ) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
@@ -214,6 +234,7 @@ def analyze_spf(b: Dict[str, Any], resolver: Optional[Resolver] = None
     # qualifier on all
     allt = spf_all_term(p)
     redirect = spf_modifier(p, "redirect")
+    q = ""
     if allt:
         q = allt["qualifier"]
         det["policy"] = _QUALIFIERS[q]
@@ -232,7 +253,10 @@ def analyze_spf(b: Dict[str, Any], resolver: Optional[Resolver] = None
         if redirect:
             ff.append(finding("SPF014", "redirect=" + redirect + " never applies.", rec))
     elif redirect:
-        det["policy"] = "redirect"
+        q = redirect_policy(rec, resolver)
+        det["policy"] = _QUALIFIERS[q] if q else "redirect"
+        if q == "+":
+            ff.append(finding("SPF003", "The target of redirect=" + redirect + " ends with '+all'.", rec))
     else:
         det["policy"] = "neutral (implicit)"
         ff.append(finding("SPF006", "Without 'all' unmatched senders get 'neutral'.", rec))
@@ -296,6 +320,8 @@ def analyze_spf(b: Dict[str, Any], resolver: Optional[Resolver] = None
         ff.append(finding("SPF015", str(st["void"]) + " void lookups.", ""))
     elif st["void"]:
         ff.append(finding("SPF015", str(st["void"]) + " void lookup(s) — limit is 2.", "", severity="low"))
+    for text in st["broken"]:
+        ff.append(finding("SPF027", text + ": receivers return permerror.", text))
     for lp in st["loops"]:
         ff.append(finding("SPF017", lp, ""))
     for pa in st["plus_all"]:
@@ -311,8 +337,8 @@ def analyze_spf(b: Dict[str, Any], resolver: Optional[Resolver] = None
     for sh in sorted(set(st["shared"])):
         ff.append(finding("SPF024", "'" + sh + "' is a shared multi-tenant sending platform.", sh))
     # score
-    score = {"-": 100, "~": 75, "?": 35, "+": 0}.get(allt["qualifier"], 50) if allt else (60 if redirect else 30)
-    if len(recs) > 1 or p["errors"] or st["lookups"] > SPF_LOOKUP_LIMIT or st["loops"]:
+    score = {"-": 100, "~": 75, "?": 35, "+": 0}.get(q, 60 if redirect else 30)
+    if len(recs) > 1 or p["errors"] or st["lookups"] > SPF_LOOKUP_LIMIT or st["loops"] or st["broken"]:
         score = min(score, 20)
     if any(f["rule"] == "SPF011" and f["severity"] == "critical" for f in ff) or st["plus_all"]:
         score = min(score, 5)

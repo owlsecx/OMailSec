@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?!-)([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+"
@@ -11,7 +12,8 @@ def new_bundle(domain: str = "") -> Dict[str, Any]:
     return {"domain": normalize_domain(domain) if domain else "", "spf": [], "apex_txt": [],
             "spf_rr99": [], "dmarc": [], "dkim": {}, "sts_txt": [], "sts_policy": None,
             "tlsrpt": [], "tlsa": [], "bimi": {}, "mx": [], "foreign": {}, "dnssec": None,
-            "source": "offline", "notes": [], "lookups": {}}
+            "source": "offline", "notes": [], "lookups": {}, "failed": [],
+            "dmarc_parent": None, "report_auth": {}}
 
 def normalize_domain(d: str) -> str:
     d = (d or "").strip().strip(".").lower()
@@ -21,6 +23,22 @@ def normalize_domain(d: str) -> str:
 
 def valid_domain(d: str) -> bool:
     return bool(_DOMAIN_RE.match(d or ""))
+
+def domain_list(items: List[str]) -> List[str]:
+    """Domains from comma-separated text and from files with one per line."""
+    names: List[str] = []
+    for item in items:
+        path = Path(item).expanduser()
+        if item and path.is_file():
+            lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+            names += [ln.split("#")[0] for ln in lines]
+        else:
+            names += item.split(",")
+    out = list(dict.fromkeys(normalize_domain(n) for n in names if n.strip()))
+    wrong = [n for n in out if not valid_domain(n)]
+    if wrong:
+        raise ValueError("invalid domain: " + ", ".join(wrong[:5]))
+    return out
 
 def unquote_txt(raw: str) -> str:
     """Join DNS TXT character-strings: '"v=spf1 ip4:1.2.3.4 " "-all"' → 'v=spf1 ip4:1.2.3.4 -all'."""
@@ -87,7 +105,8 @@ def _classify_owner(owner: str, domain: str) -> Tuple[str, str]:
     return "foreign", o
 
 def _route_txt(b: Dict[str, Any], kind: str, key: str, value: str, owner: str = "") -> None:
-    v = value.strip()
+    # DNS text may hold control characters; they must never reach a terminal
+    v = re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", value.strip())
     low = v.lower()
     if kind == "apex":
         b["apex_txt"].append(v)
@@ -297,6 +316,11 @@ def merge_bundles(base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]
     if extra.get("dnssec") is not None:
         out["dnssec"] = extra["dnssec"]
     out["notes"] = list(base.get("notes", [])) + list(extra.get("notes", []))
+    given = {"spf": "apex", "apex_txt": "apex", "dmarc": "dmarc", "sts_txt": "sts", "tlsrpt": "tlsrpt",
+             "tlsa": "tlsa", "mx": "mx", "dkim": "dkim", "bimi": "bimi"}
+    out["failed"] = [k for k in base.get("failed", []) if not any(extra.get(x) for x, y in given.items() if y == k)]
+    if extra.get("dmarc"):
+        out["dmarc_parent"] = None
     if base.get("source") == "live":
         out["source"] = "mixed"
     return out

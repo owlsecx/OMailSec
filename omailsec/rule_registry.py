@@ -20,6 +20,7 @@ REF = {
 
 # rule id → (category, default severity, title, reference key, remediation)
 RULES: Dict[str, Tuple[str, str, str, str, str]] = {
+    "DNS001": ("mx", "info", "DNS lookup failed — not checked", "", "Run the audit again when DNS works."),
     "SPF001": ("spf", "high", "No SPF record published", "7208",
                "Publish a TXT record at the domain apex: 'v=spf1 <your senders> -all'. "
                "For non-sending domains publish 'v=spf1 -all'."),
@@ -73,6 +74,8 @@ RULES: Dict[str, Tuple[str, str, str, str, str]] = {
                "An included record with '+all' passes every sender; remove that include."),
     "SPF026": ("spf", "low", "SPF record contains uppercase / whitespace anomalies", "7208",
                "Normalise the record (single spaces, lower-case 'v=spf1')."),
+    "SPF027": ("spf", "high", "Included name has no usable SPF record (permerror)", "7208",
+               "Remove the include/redirect or correct its name: receivers treat the whole record as broken."),
     "SPF100": ("spf", "pass", "SPF hard-fail policy (-all)", "7208", ""),
     "SPF101": ("spf", "pass", "SPF within DNS-lookup budget", "7208", ""),
     "DKIM001": ("dkim", "medium", "No DKIM selector record available", "6376",
@@ -140,6 +143,8 @@ RULES: Dict[str, Tuple[str, str, str, str, str]] = {
                  "Use the default 86400 seconds — most receivers ignore other values."),
     "DMARC018": ("dmarc", "medium", "p=reject but pct=0 (effectively none)", "7489",
                  "pct=0 disables enforcement; set pct=100."),
+    "DMARC019": ("dmarc", "info", "Policy inherited from the parent domain", "7489",
+                 "Nothing to do; publish an own record only if this subdomain needs another policy."),
     "DMARC100": ("dmarc", "pass", "DMARC enforcing policy p=reject", "7489", ""),
     "STS001": ("mtasts", "low", "No MTA-STS record (_mta-sts TXT)", "8461",
                "Publish '_mta-sts.<domain> TXT \"v=STSv1; id=<yyyymmddNN>\"' and a policy at "

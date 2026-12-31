@@ -47,6 +47,10 @@ def render_findings(rep: Dict[str, Any], categories: Optional[List[str]] = None,
 def render_verdict(rep: Dict[str, Any]) -> None:
     v = rep.get("verdict", {})
     lvl = v.get("level", 4)
+    if lvl == 5:
+        section("Spoofability Verdict")
+        print("  │ " + color(" " + v["verdict"] + " ", _VERDICTS[lvl][1] + C.BOLD) + "  " + v["summary"])
+        return
     clr = _VERDICTS[lvl][1]
     section("Spoofability Verdict")
     print("  │ " + color(" " + v.get("verdict", "?") + " ", clr + C.BOLD) + "  "
@@ -81,7 +85,8 @@ def render_records_table(rep: Dict[str, Any]) -> None:
     rows.append(["SPF", spf.get("record", "") or color("missing", C.RED),
                  str(spf.get("lookups", 0)) + "/10 lookups"])
     dm = det.get("dmarc", {})
-    rows.append(["DMARC", dm.get("record", "") or color("missing", C.RED), "p=" + str(dm.get("p"))])
+    rows.append(["DMARC", dm.get("record", "") or color("missing", C.RED), "p=" + str(dm.get("p"))
+                 + (" from " + dm["inherited"] if dm.get("inherited") else "")])
     for sel, d in det.get("dkim", {}).get("selectors", {}).items():
         meta = "revoked" if d.get("revoked") else (d.get("key_type", "?") + "-" + str(d.get("bits", 0)))
         rows.append(["DKIM " + sel, d.get("record", "")[:40] + "…", meta])
@@ -95,6 +100,12 @@ def render_records_table(rep: Dict[str, Any]) -> None:
     bi = det.get("bimi", {})
     rows.append(["BIMI", bi.get("logo", "") or "—", "VMC" if bi.get("vmc") else ""])
     rows.append(["MX", ", ".join(det.get("mx", {}).get("mx", [])[:3]) or "—", det.get("mx", {}).get("role", "")])
+    names = {"spf": "SPF", "dmarc": "DMARC", "mtasts": "MTA-STS", "tlsrpt": "TLS-RPT", "dane": "DANE",
+             "bimi": "BIMI", "mx": "MX"}
+    unread = {names.get(c, "") for c in rep.get("unchecked") or []}
+    for row in rows:
+        if row[0] in unread:
+            row[1:] = [color("lookup failed", C.YELLOW), ""]
     table(["Record", "Value", "Notes"], rows, max_col=58)
 
 def render_spf_tree(rep: Dict[str, Any]) -> None:
@@ -106,6 +117,14 @@ def render_spf_tree(rep: Dict[str, Any]) -> None:
         print("  │ " + color(ln, C.DIM))
     for h in spf_flatten_hint(rep["details"]["spf"]):
         hint(h)
+
+def render_overview(reports: List[Dict[str, Any]]) -> None:
+    """One line per domain."""
+    section("Overview")
+    table(["Domain", "Grade", "Score", "Verdict", "Crit", "High", "Med"], [
+        [r["domain"], color(r["grade"]["grade"], grade_color(r["grade"]["grade"])), str(r["grade"]["score"]),
+         r["verdict"]["verdict"]] + [str(r["counts"].get(s, 0)) for s in ("critical", "high", "medium")]
+        for r in reports])
 
 def render_report(rep: Dict[str, Any], minimum: str = "info", verbose: bool = True,
                   show_pass: bool = True) -> None:

@@ -7,9 +7,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .audit import audit_bundle
-from .bundle import bundle_summary, merge_bundles, new_bundle, normalize_domain, parse_bundle, valid_domain
+from .audit import audit_bundle, audit_domains
+from .bundle import bundle_summary, domain_list, merge_bundles, new_bundle, normalize_domain, parse_bundle, valid_domain
 from .colours import C, color, no_color
+from .compare import compare_reports, diff_to_html, load_reports, render_diff
 from .config_store import CONFIG, _CONFIG_FILE, _DEFAULT_CONFIG, save_config
 from .constants import __author__, __license__, __version__, __website__
 from .demo import demo_bundle
@@ -18,7 +19,7 @@ from .exports import _safe_name, offer_clipboard, offer_export, offer_save
 from .finding import sev_label
 from .finding_model import SEVERITIES
 from .records import recommend_records, render_records
-from .rendering import render_findings, render_grade, render_report, render_spf_tree, render_verdict, score_bar
+from .rendering import render_findings, render_grade, render_overview, render_report, render_spf_tree, render_verdict, score_bar
 from .rule_registry import CATEGORIES, REF, RULES
 from .ui_primitives import _pad, ask, confirm, err, hint, info, ok, print_header, progress_bar, section, table, warn
 
@@ -322,6 +323,32 @@ def module_demo() -> None:
     (ok if all(p for _, p in checks) else warn)(str(sum(1 for _, p in checks if p)) + "/" + str(len(checks))
                                                + " self-test checks passed")
     offer_export(reps, "demo")
+
+def module_several() -> None:
+    print_header("Several Domains")
+    if not dns_tool():
+        warn("Neither dig nor nslookup is installed."); return
+    text = ask("Domains (comma-separated) or a file with one per line")
+    try:
+        domains = domain_list([text])
+    except (OSError, ValueError) as e:
+        err(str(e)); return
+    if not domains:
+        err("No domains entered."); return
+    reps = audit_domains(domains, None, _progress_cb)
+    render_overview(reps)
+    offer_export(reps, "domains")
+
+def module_compare() -> None:
+    print_header("Compare Two Reports")
+    hint("Both files are JSON reports saved by OMailSec.")
+    try:
+        diff = compare_reports(*(load_reports(ask(t).strip("'\"")) for t in ("Older report", "Newer report")))
+    except (OSError, ValueError) as e:
+        err(str(e)); return
+    render_diff(diff)
+    if confirm("Save as HTML?", False):
+        offer_save(diff_to_html(diff), "omailsec-comparison.html", ask_first=False)
 
 def module_rules() -> None:
     print_header("Rule Catalogue")

@@ -7,9 +7,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .audit import audit_bundle, audit_domain
-from .bundle import _ingest_rr, new_bundle, normalize_domain, parse_bundle, unquote_txt, valid_domain
+from .audit import audit_bundle, audit_domain, audit_domains
+from .bundle import _ingest_rr, domain_list, new_bundle, normalize_domain, parse_bundle, unquote_txt, valid_domain
 from .colours import set_no_color
+from .compare import DIFF_FORMATS, compare_reports, load_reports, render_diff
 from .config_store import CONFIG
 from .constants import __version__
 from .dns import dns_tool
@@ -18,7 +19,7 @@ from .finding import sev_at_least
 from .finding_model import SEVERITIES
 from .interactive import _progress_cb, demo_self_test, run_demo
 from .records import recommend_records, render_records
-from .rendering import render_grade, render_report, render_verdict
+from .rendering import render_grade, render_overview, render_report, render_verdict
 from .rule_registry import REF, RULES
 from .scoring import _GRADE_ORDER
 from .ui_primitives import err, info, ok, print_header
@@ -32,12 +33,15 @@ _EPILOG = """examples:
            --dmarc "v=DMARC1; p=none; rua=mailto:d@example.com"
   OMailSec --dkim "v=DKIM1; k=rsa; p=MIGfMA0..." --selector s1 --domain example.com
   OMailSec --parse records.txt --fail-on high     CI gate (exit 2 on high+)
+  OMailSec --domains list.txt -o mail.html         every domain of a list, one page
+  OMailSec -d example.com --baseline last.json    changed records, new / resolved findings
+  OMailSec --compare old.json new.json -o diff.html
   OMailSec --list-rules
 
 record formats: zone/dig lines, key: value (spf/dmarc/dkim[sel]/sts/tlsrpt/bimi/mx/tlsa), JSON,
                 @mta-sts-policy … @end block
 
-exit codes: 0 ok · 1 error · 2 --fail-on / --min-grade threshold hit
+exit codes: 0 ok · 1 error or failed DNS lookups · 2 --fail-on / --min-grade threshold hit
 """
 
 def _emit(text: str, out: Optional[str]) -> int:
@@ -84,7 +88,8 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         description="OMailSec — email-domain authentication posture auditor "
                     "(SPF / DKIM / DMARC / MTA-STS / TLS-RPT / DANE / BIMI)")
     src = parser.add_argument_group("input")
-    src.add_argument("-d", "--domain", help="domain to audit (live read-only lookup unless --offline)")
+    src.add_argument("-d", "--domain", help="domain to audit, several separated by commas (live read-only lookup unless --offline)")
+    src.add_argument("--domains", metavar="FILE", help="audit every domain of a list, one per line")
     src.add_argument("--offline", action="store_true", help="never run dig/nslookup or HTTPS fetches")
     src.add_argument("--parse", metavar="FILE", help="audit records from FILE ('-' = stdin)")
     src.add_argument("--spf", metavar="REC", help="SPF TXT record value (or @file)")
@@ -103,13 +108,15 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     src.add_argument("--demo", nargs="?", const="both", choices=["weak", "strong", "both"],
                      help="audit built-in sample record sets (self-test)")
     out = parser.add_argument_group("output")
-    out.add_argument("--format", choices=list(_EXPORTERS), default="txt", help="report format")
+    out.add_argument("--format", choices=list(_EXPORTERS), help="report format (default: by the -o name, else txt)")
     out.add_argument("--json", action="store_true", help="shortcut for --format json")
     out.add_argument("-o", "--output", help="write report to file")
     out.add_argument("--min-severity", choices=SEVERITIES, help="hide findings below this severity")
     out.add_argument("--fail-on", choices=SEVERITIES[:-1], help="exit 2 if any finding ≥ this severity")
     out.add_argument("--min-grade", metavar="G", help="exit 2 if grade is below G (A+..F)")
     out.add_argument("-g", "--grade", action="store_true", help="show verdict + grade only")
+    out.add_argument("--baseline", metavar="OLD.json", help="compare this audit with an earlier JSON report")
+    out.add_argument("--compare", nargs=2, metavar=("OLD.json", "NEW.json"), help="compare two JSON reports and exit")
     out.add_argument("--records", action="store_true", help="print recommended hardened records")
     out.add_argument("--list-rules", action="store_true", help="list every check and exit")
     out.add_argument("-q", "--quiet", action="store_true", help="hide passed checks and detail")
@@ -122,7 +129,8 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
 
     if args.no_color:
         set_no_color(True)
-    fmt = "json" if args.json else args.format
+    ext = Path(args.output or "").suffix.lower()[1:]
+    fmt = "json" if args.json else args.format or (ext if ext in _EXPORTERS else "txt")
     minimum = args.min_severity or CONFIG.get("min_severity", "info")
     if args.timeout is not None:
         if not 0.5 <= args.timeout <= 60:
@@ -138,8 +146,28 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     if args.list_rules:
         return _emit(_list_rules(fmt), args.output)
 
+    try:
+        baseline = load_reports(args.baseline) if args.baseline else None
+        if args.compare:
+            return _finish_diff(compare_reports(*(load_reports(x) for x in args.compare)), args, fmt)
+        names = domain_list(([args.domain] if args.domain else []) + ([args.domains] if args.domains else []))
+    except (OSError, ValueError) as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        return 1
+    if args.domains and not names:
+        print(f"[ERROR] no domains in {args.domains}", file=sys.stderr)
+        return 1
+
     reports: List[Dict[str, Any]] = []
-    if args.demo:
+    if len(names) > 1:
+        if args.offline or not dns_tool():
+            print("[ERROR] several domains need live lookups (dig or nslookup)", file=sys.stderr)
+            return 1
+        if _bundle_has_data(_manual_bundle(argparse.Namespace(**{**vars(args), "domain": ""}))):
+            parser.error("records can only be given for a single domain")
+        reports = audit_domains(names, _selectors(args),
+                                _progress_cb if sys.stdout.isatty() and fmt == "txt" and not args.output else None)
+    elif args.demo:
         reports = run_demo(args.demo)
         if fmt == "txt" and not args.output and not args.grade and not args.records:
             for r in reports:
@@ -154,6 +182,7 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
             info(str(npass) + "/" + str(len(checks)) + " self-test checks passed")
             return _gate(args, reports)
     else:
+        args.domain = names[0] if names else args.domain
         try:
             manual = _manual_bundle(args)
         except OSError as e:
@@ -173,11 +202,9 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         if args.offline:
             CONFIG["fetch_mta_sts"] = False
         if live:
-            sels = [s.strip() for s in (args.selector or "").split(",") if s.strip()]
-            sels += [s.strip() for s in str(CONFIG["probe_selectors"]).split(",") if s.strip() and s.strip() not in sels]
             prog = _progress_cb if sys.stdout.isatty() and fmt == "txt" and not args.output else None
             rep = audit_domain(args.domain, live=True, extra=manual if has_manual else None,
-                               selectors=sels, progress=prog)
+                               selectors=_selectors(args), progress=prog)
         else:
             if args.domain:
                 manual["domain"] = normalize_domain(args.domain)
@@ -187,11 +214,16 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
             rep = audit_bundle(manual)
         reports = [rep]
 
+    if baseline:
+        return _finish_diff(compare_reports(baseline, reports), args, fmt)
     if args.records:
         return _emit("\n\n".join(render_records(recommend_records(r)) for r in reports), args.output)
     if fmt != "txt" or args.output:
         rc = _emit(export_report(reports, fmt, minimum), args.output)
         return rc or _gate(args, reports)
+    if len(reports) > 1 and (args.grade or args.quiet):
+        render_overview(reports)
+        return _gate(args, reports)
     for rep in reports:
         if args.grade:
             print_header("OMailSec — " + rep["domain"])
@@ -199,10 +231,34 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
             render_grade(rep)
         else:
             render_report(rep, minimum=minimum, verbose=not args.quiet, show_pass=not args.quiet)
+    if len(reports) > 1:
+        render_overview(reports)
     return _gate(args, reports)
+
+def _selectors(args: argparse.Namespace) -> List[str]:
+    text = (args.selector or "") + "," + str(CONFIG["probe_selectors"])
+    return list(dict.fromkeys(s.strip() for s in text.split(",") if s.strip()))
+
+def _finish_diff(diff: Dict[str, Any], args: argparse.Namespace, fmt: str) -> int:
+    if fmt == "sarif":
+        print("[ERROR] a comparison has no SARIF format", file=sys.stderr)
+        return 1
+    if fmt != "txt" or args.output:
+        rc = _emit(DIFF_FORMATS[fmt](diff), args.output)
+    else:
+        rc = 0
+        render_diff(diff)
+    if args.fail_on and any(sev_at_least(f["severity"], args.fail_on) for d in diff["domains"] for f in d["added"]):
+        print(f"[FAIL] new finding(s) at or above '{args.fail_on}'", file=sys.stderr)
+        return 2
+    return rc
 
 def _gate(args: argparse.Namespace, reports: List[Dict[str, Any]]) -> int:
     rc = 0
+    for r in reports:
+        if r["grade"]["grade"] == "?":
+            print(f"[ERROR] {r['domain']}: DNS lookups failed, no result", file=sys.stderr)
+            rc = 1
     if args.fail_on:
         hits = [f for r in reports for f in r["findings"] if f["severity"] != "pass"
                 and sev_at_least(f["severity"], args.fail_on)]
@@ -216,7 +272,7 @@ def _gate(args: argparse.Namespace, reports: List[Dict[str, Any]]) -> int:
             return 1
         for r in reports:
             g = r["grade"]["grade"]
-            if _GRADE_ORDER.index(g) < _GRADE_ORDER.index(want):
+            if g in _GRADE_ORDER and _GRADE_ORDER.index(g) < _GRADE_ORDER.index(want):
                 print(f"[FAIL] {r['domain']}: grade {g} below required {want}", file=sys.stderr)
                 rc = 2
     return rc

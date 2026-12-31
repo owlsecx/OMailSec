@@ -10,7 +10,8 @@ _APP_DIR      = Path.home() / "OMailSec"
 _CONFIG_FILE  = _APP_DIR / "config.json"
 
 _COMMON_SELECTORS = ("default,selector1,selector2,google,k1,k2,s1,s2,dkim,mail,"
-                     "smtp,mx,key1,key2,mandrill,everlytickey1,zoho,protonmail,fm1,fm2")
+                     "smtp,mx,key1,key2,mandrill,everlytickey1,zoho,protonmail,protonmail2,protonmail3,"
+                     "fm1,fm2,fm3,k3,pm,20230601,hostingermail-a,hostingermail-b,hostingermail-c")
 
 _DEFAULT_CONFIG: Dict[str, Any] = {
     "timeout":          5.0,

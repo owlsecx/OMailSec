@@ -5,9 +5,11 @@ import traceback
 
 from .cli import cli_main
 from .colours import C, color
+from .interrupt import single_interrupt
 from .menu import main_menu
 
 def main() -> None:
+    single_interrupt()
     if len(sys.argv) > 1:
         try:
             sys.exit(cli_main())

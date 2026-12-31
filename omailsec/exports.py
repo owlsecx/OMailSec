@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import re
@@ -13,7 +14,9 @@ from typing import Any, Dict, List
 
 from .colours import C, color
 from .config_store import CONFIG, _APP_DIR
-from .constants import __version__, __website__
+from .compare import published
+from .constants import __author__, __version__, __website__
+from .htmlkit import html_bars, html_chip, html_page, html_search, html_table, html_tiles
 from .records import recommend_records, render_records
 from .rendering import _vis
 from .rule_registry import CATEGORIES, REF, RULES
@@ -148,8 +151,41 @@ def report_to_sarif(reports: List[Dict[str, Any]], minimum: str = "low") -> str:
                                                for r in reports}}}]}
     return json.dumps(doc, indent=2)
 
+def report_to_html(reports: List[Dict[str, Any]], minimum: str = "info") -> str:
+    e = html.escape
+    grade_sev = {"A+": "good", "A": "good", "B": "good", "C": "low", "D": "medium", "E": "high", "F": "critical"}
+    body = ""
+    if len(reports) > 1:
+        body += "<h2>Domains</h2>" + html_table(["Domain", "Grade", "Score", "Verdict", "Critical", "High", "Medium"], [
+            [r["domain"], (html_chip(r["grade"]["grade"], grade_sev.get(r["grade"]["grade"], "info")), "n"),
+             r["grade"]["score"], r["verdict"]["verdict"]] + [r["counts"][s] for s in ("critical", "high", "medium")]
+            for r in reports])
+    body += html_search("Filter findings…")
+    for rep in reports:
+        g, v = rep["grade"], rep["verdict"]
+        body += f"<h2>{e(rep['domain'])}</h2>" + html_tiles(
+            [("Grade", g["grade"], f"score {g['score']}/100"), ("Verdict", v["verdict"].capitalize(), v["summary"])]
+            + [(s.capitalize(), rep["counts"].get(s, 0), "findings") for s in ("critical", "high", "medium", "low")])
+        body += html_bars("Protocols", [(name.split(" (")[0], rep["subscores"].get(c, 0))
+                                        for c, (name, _) in CATEGORIES.items()], top=100)
+        records = published(rep)
+        if records:
+            body += "<h2>Published records</h2>" + html_table(["Record", "Value"], [[k, (e(x), "b")] for k, x in records.items()])
+        body += "<h2>Findings</h2>"
+        for f in _vis(rep, minimum):
+            sev = "good" if f["severity"] == "pass" else f["severity"]
+            body += (f'<details class="find"><summary>{html_chip(f["severity"], sev)} {e(f["rule"])} {e(f["title"])}'
+                     f'</summary><p>{e(f["detail"])}</p>'
+                     + (f'<p><b>Fix:</b> {e(f["remediation"])}</p>' if f["remediation"] and f["severity"] != "pass" else "")
+                     + (f'<p>{e(f["reference"])}</p>' if f["reference"] else "") + "</details>\n")
+        body += ('<h2>Recommended records</h2><div class="card"><pre style="margin:0;white-space:pre-wrap;'
+                 f'overflow-wrap:anywhere">{e(render_records(recommend_records(rep)))}</pre></div>')
+        body += "".join(f"<p>Note: {e(n)}</p>" for n in rep.get("notes", []))
+    return html_page("OMailSec", __version__, f"{__author__} · {__website__}", "email domain audit",
+                     [("Generated", reports[0].get("generated", "")), ("Source", reports[0].get("source", ""))], body)
+
 _EXPORTERS = {"txt": (report_to_txt, ".txt"), "md": (report_to_md, ".md"), "json": (report_to_json, ".json"),
-              "csv": (report_to_csv, ".csv"), "sarif": (report_to_sarif, ".sarif")}
+              "csv": (report_to_csv, ".csv"), "sarif": (report_to_sarif, ".sarif"), "html": (report_to_html, ".html")}
 
 def export_report(reports: List[Dict[str, Any]], fmt: str, minimum: str = "info") -> str:
     fn = _EXPORTERS.get(fmt, _EXPORTERS["txt"])[0]
@@ -271,7 +307,7 @@ def offer_export(reports: List[Dict[str, Any]], label: str = "") -> None:
         return
     print()
     fmts = [("1", "txt", "TXT"), ("2", "md", "Markdown"), ("3", "json", "JSON"), ("4", "csv", "CSV"),
-            ("5", "sarif", "SARIF 2.1.0 (CI / code-scanning)")]
+            ("5", "sarif", "SARIF 2.1.0 (CI / code-scanning)"), ("6", "html", "HTML (one page)")]
     for k, _, name in fmts:
         print(f"  {color('[' + k + ']', C.GREEN)}  {name}")
     ch = input(color("  [»] Format [1]: ", C.CYAN)).strip() or "1"

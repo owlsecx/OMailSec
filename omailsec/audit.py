@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures as cf
 import time
 from typing import Any, Dict, List, Optional
 
@@ -18,7 +19,24 @@ from .resolver import Resolver
 from .scoring import compute_grade
 from .spf import analyze_spf
 from .ui_primitives import stamp
-from .verdict import spoof_verdict
+from .verdict import _VERDICTS, spoof_verdict
+
+UNKNOWN_LEVEL = 5
+
+# kind of lookup → (category, rule that would wrongly say "missing")
+_MISSING_RULE = {"apex": ("spf", "SPF001"), "dkim": ("dkim", "DKIM001"), "dmarc": ("dmarc", "DMARC001"),
+                 "sts": ("mtasts", "STS001"), "tlsrpt": ("tlsrpt", "TLSRPT001"), "tlsa": ("dane", "DANE001"),
+                 "bimi": ("bimi", "BIMI001"), "mx": ("mx", "MX004")}
+
+def _mark_unchecked(rep: Dict[str, Any], failed: set) -> None:
+    """A lookup that failed must not be reported as a missing record."""
+    for kind in failed:
+        cat, rule = _MISSING_RULE[kind]
+        if any(f["rule"] == rule for f in rep["findings"]):
+            rep["findings"] = [f for f in rep["findings"] if f["rule"] != rule]
+            rep["findings"].append(dict(finding("DNS001", "The records of this protocol could not be read."),
+                                        category=cat))
+    rep["unchecked"] = sorted(_MISSING_RULE[k][0] for k in failed)
 
 def audit_bundle(b: Dict[str, Any], live_includes: bool = False) -> Dict[str, Any]:
     """Run every analyser over a record bundle. Never raises."""
@@ -53,8 +71,14 @@ def audit_bundle(b: Dict[str, Any], live_includes: bool = False) -> Dict[str, An
         rep["subscores"][cat] = int(d.get("score", 0))
     det = rep["details"]
     v = spoof_verdict(det.get("spf", {}), det.get("dkim", {}), det.get("dmarc", {}))
+    failed = set(b.get("failed") or [])
+    _mark_unchecked(rep, failed)
+    if failed & {"apex", "dmarc"}:
+        name, clr, text = _VERDICTS[UNKNOWN_LEVEL]
+        v = dict(v, level=UNKNOWN_LEVEL, verdict=name, color=clr, summary=text, reasons=["DNS lookup failed"],
+                 subdomains_spoofable=False)
     rep["verdict"] = {k: val for k, val in v.items() if k != "color"}
-    if v["level"] >= 3:
+    if v["level"] in (3, 4):
         rep["findings"].append(finding("SPOOF001", v["summary"] + " Reasons: " + "; ".join(v["reasons"]) + ".", ""))
     if v["subdomains_spoofable"] and v["level"] < 3:
         rep["findings"].append(finding("SPOOF002", "Effective subdomain policy: " + str(v["sub_policy"]) + ".", ""))
@@ -68,6 +92,17 @@ def audit_bundle(b: Dict[str, Any], live_includes: bool = False) -> Dict[str, An
     rep["counts"] = {s: sum(1 for f in rep["findings"] if f["severity"] == s) for s in SEVERITIES}
     rep["elapsed"] = round(time.time() - t0, 3)
     return rep
+
+def audit_domains(domains: List[str], selectors: Optional[List[str]] = None,
+                  progress: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """Live audits of several domains, four at a time, in the given order."""
+    out: List[Dict[str, Any]] = []
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for rep in ex.map(lambda d: audit_domain(d, True, None, selectors), domains):
+            out.append(rep)
+            if progress:
+                progress(len(out), len(domains), rep["domain"])
+    return out
 
 def audit_domain(domain: str, live: bool = True, extra: Optional[Dict[str, Any]] = None,
                  selectors: Optional[List[str]] = None, progress: Optional[Any] = None) -> Dict[str, Any]:

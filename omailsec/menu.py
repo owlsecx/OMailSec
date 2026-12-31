@@ -3,9 +3,9 @@ from __future__ import annotations
 import sys
 import time
 
-from .colours import C, clear, color, no_color, pause, terminal_width
+from .colours import C, clear, color, pause, terminal_width
 from .constants import __website__
-from .interactive import _single_record_module, module_about, module_demo, module_full_audit, module_generator, module_offline, module_rules, module_settings, module_verdict
+from .interactive import _single_record_module, module_about, module_compare, module_demo, module_full_audit, module_generator, module_offline, module_rules, module_settings, module_several, module_verdict
 from .ui_primitives import banner, err, warn
 
 _MENU_ITEMS = [
@@ -21,6 +21,8 @@ _MENU_ITEMS = [
     ("10", C.MAGENTA, "Record Generator",    "hardened SPF / DMARC / MTA-STS"),
     ("11", C.BLUE,    "Demo / Self-test",    "built-in weak & hardened domains"),
     ("12", C.BLUE,    "Rule Catalogue",      "all checks with RFC references"),
+    ("13", C.GREEN,   "Several Domains",     "one overview for a list of domains"),
+    ("14", C.BLUE,    "Compare Reports",     "changed records, new and resolved findings"),
     ("S",  C.YELLOW,  "Settings",            "timeout, resolver, selectors ..."),
     ("A",  C.YELLOW,  "About",               "version & grading model"),
     ("X",  C.RED,     "Exit",                ""),
@@ -39,6 +41,8 @@ _DISPATCH = {
     "10": module_generator,
     "11": module_demo,
     "12": module_rules,
+    "13": module_several,
+    "14": module_compare,
     "S":  module_settings,
     "A":  module_about,
 }
@@ -48,14 +52,10 @@ def main_menu() -> None:
         clear(); banner()
         for key, clr, label, desc in _MENU_ITEMS:
             desc_s = color(f"─ {desc}", C.DIM) if desc else ""
-            print(f"  {color('['+key+']', clr):<{14 if no_color() else 23}}{color(f'{label:<20}', C.WHITE)} {desc_s}")
+            print(f"  {color(('['+key+']').ljust(6), clr)}{color(f'{label:<20}', C.WHITE)} {desc_s}")
         print()
         print(color("─" * min(terminal_width(), 70), C.CYAN))
-        try:
-            choice = input(color("[»] Select option: ", C.YELLOW)).strip().upper()
-        except EOFError:
-            print(color(f"\n  [✔] Goodbye! — {__website__}\n", C.GREEN))
-            sys.exit(0)
+        choice = input(color("[»] Select option: ", C.YELLOW)).strip().upper()
         if choice == "X":
             print(color(f"\n  [✔] Goodbye! — {__website__}\n", C.GREEN))
             sys.exit(0)

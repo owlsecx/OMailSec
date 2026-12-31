@@ -33,6 +33,8 @@ def compute_grade(subscores: Dict[str, int], findings: List[Dict[str, str]],
     score = max(0.0, weighted - penalty)
     caps: List[str] = []
     level = verdict.get("level", 4)
+    if level == 5:
+        return {"score": 0.0, "grade": "?", "caps": ["no grade: SPF or DMARC could not be looked up"]}
     cap_by_level = {0: 100, 1: 87, 2: 70, 3: 45, 4: 25}
     if score > cap_by_level[level]:
         score = float(cap_by_level[level])

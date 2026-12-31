@@ -11,6 +11,7 @@ _VERDICTS = [
     ("PARTIALLY SPOOFABLE", C.ORANGE,         "Some forged mail will still be delivered (pct / sp / softfail)."),
     ("SPOOFABLE",           C.RED,            "Receivers will deliver forged mail — no DMARC enforcement."),
     ("TRIVIALLY SPOOFABLE", C.RED + C.BOLD,   "No effective SPF/DMARC — anyone can send as this domain."),
+    ("NOT DETERMINED",      C.YELLOW,         "SPF or DMARC could not be looked up, so nothing can be said."),
 ]
 
 def spoof_verdict(spf: Dict[str, Any], dkim: Dict[str, Any], dmarc: Dict[str, Any]) -> Dict[str, Any]:

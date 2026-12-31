@@ -41,6 +41,11 @@ def analyze_dmarc(b: Dict[str, Any]) -> Tuple[List[Dict[str, str]], Dict[str, An
     for o in others:
         if re.search(r"v\s*=\s*dmarc", o, re.I):
             ff.append(finding("DMARC003", "Malformed DMARC record: " + o[:80], o))
+    parent = b.get("dmarc_parent") if not recs and not others else None
+    if parent:
+        recs = list(parent[1])
+        det["inherited"] = parent[0]
+        ff.append(finding("DMARC019", "No own record; the policy of " + parent[0] + " applies.", recs[0][:80]))
     if not recs:
         ff.append(finding("DMARC001", "No valid 'v=DMARC1' record at _dmarc." + (dom or "<domain>") + ".", ""))
         return ff, det
@@ -54,6 +59,8 @@ def analyze_dmarc(b: Dict[str, Any]) -> Tuple[List[Dict[str, str]], Dict[str, An
     tags = pt["tags"]
     if not pt["order"] or pt["order"][0] != "v" or tags.get("v") != "DMARC1":
         ff.append(finding("DMARC003", "v=DMARC1 must be the first tag (case-sensitive).", rec[:80]))
+    if parent and tags.get("sp", "").lower() in _POLICY_RANK:
+        tags["p"] = tags["sp"]      # for its subdomains the parent's sp= counts
     p = tags.get("p", "").lower()
     if p not in _POLICY_RANK:
         if "rua" in tags and not p:
@@ -122,6 +129,13 @@ def analyze_dmarc(b: Dict[str, Any]) -> Tuple[List[Dict[str, str]], Dict[str, An
             ff.append(finding("DMARC009", "'" + u["raw"] + "'" + (" — " + u["error"] if u.get("error") else "")
                               + ".", u["raw"]))
         elif dom and _org_domain(u["domain"]) != _org_domain(dom):
+            agreed = (b.get("report_auth") or {}).get(u["domain"])
+            if agreed:
+                continue
+            if agreed is False:
+                ff.append(finding("DMARC010", u["domain"] + " does not authorise reports for " + (parent[0] if parent else dom)
+                                  + " — receivers will not send them.", u["raw"], severity="medium"))
+                continue
             ff.append(finding("DMARC010", u["domain"] + " must authorise reports for " + dom + " via "
                               + dom + "._report._dmarc." + u["domain"] + ".", u["raw"]))
     if ruf:
